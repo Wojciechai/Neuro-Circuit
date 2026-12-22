@@ -1,6 +1,7 @@
 import unittest
 
 import numpy as np
+
 from engine import MODEL, PARAMS, evolve, simulate
 
 

@@ -38,21 +38,30 @@ def drive(weights, obs):
     )
 
 
-def simulate(weights, frames=330, course=0, capture=False, start=0.0):
-    n = len(weights)
-    axis = np.arange(-410, 411)
-    grid = road(axis[None, :], axis[:, None], course)
-    x = np.full(n, radius(start, course) * np.cos(start))
-    y = np.full(n, radius(start, course) * np.sin(start))
-    angle = np.full(n, start + np.pi / 2)
-    speed = np.full(n, 3.0)
-    active = np.ones(n, dtype=bool)
-    progress = np.zeros(n)
-    history = []
-    for _ in range(frames):
+class Field:
+    """One shared physics timestep for both offline and interactive training."""
+
+    def __init__(self, weights, course=0, start=0.0, grid=None):
+        self.weights = weights
+        self.course = course
+        if grid is None:
+            axis = np.arange(-410, 411)
+            grid = road(axis[None, :], axis[:, None], course)
+        self.grid = grid
+        n = len(weights)
+        self.x = np.full(n, radius(start, course) * np.cos(start))
+        self.y = np.full(n, radius(start, course) * np.sin(start))
+        self.angle = np.full(n, start + np.pi / 2)
+        self.speed = np.full(n, 3.0)
+        self.active = np.ones(n, dtype=bool)
+        self.progress = np.zeros(n)
+        self.rays = np.zeros((n, len(ANGLES)))
+
+    def step(self):
+        x, y, angle, speed = self.x, self.y, self.angle, self.speed
+        active, progress = self.active, self.progress
+        grid, course, weights = self.grid, self.course, self.weights
         ix = np.flatnonzero(active)
-        if not len(ix):
-            break
         rays = angle[ix, None] + ANGLES
         u = x[ix, None, None] + np.cos(rays)[:, :, None] * STEPS
         v = y[ix, None, None] + np.sin(rays)[:, :, None] * STEPS
@@ -60,19 +69,6 @@ def simulate(weights, frames=330, course=0, capture=False, start=0.0):
         lengths = np.logical_and.accumulate(inside, axis=2).sum(2) * 6
         obs = np.column_stack((lengths / 126, speed[ix] / 6))
         steer, throttle = drive(weights[ix], obs).T
-        if capture:
-            history.append(
-                (
-                    x.copy(),
-                    y.copy(),
-                    angle.copy(),
-                    speed.copy(),
-                    active.copy(),
-                    progress.copy(),
-                    ix,
-                    lengths,
-                )
-            )
         angle[ix] += steer * 0.21
         speed[ix] = np.clip(speed[ix] + throttle * 0.32, 1.5, 6.0)
         xx = x[ix] + speed[ix] * np.cos(angle[ix])
@@ -83,7 +79,42 @@ def simulate(weights, frames=330, course=0, capture=False, start=0.0):
         progress[ix] += delta * ok
         active[ix] = ok
         x[ix], y[ix] = xx, yy
-    return progress / (2 * np.pi), history
+        self.rays[ix] = lengths
+        return ix, lengths
+
+
+def simulate(weights, frames=330, course=0, capture=False, start=0.0):
+    field = Field(weights, course, start)
+    history = []
+    for _ in range(frames):
+        if not field.active.any():
+            break
+        if capture:
+            before = tuple(
+                v.copy()
+                for v in (
+                    field.x,
+                    field.y,
+                    field.angle,
+                    field.speed,
+                    field.active,
+                    field.progress,
+                )
+            )
+        sensors = field.step()
+        if capture:
+            history.append((*before, *sensors))
+    return field.progress / (2 * np.pi), history
+
+
+def breed(pop, order, rng, scale=1.0):
+    """Preserve eight elites, perturb each offspring at an independent scale."""
+    elite = pop[order[:8]]
+    children = elite[rng.integers(len(elite), size=len(pop) - 8)]
+    sigma = rng.choice([0.025, 0.07, 0.17, 0.32], size=(len(children), 1))
+    return np.vstack(
+        (elite, children + rng.normal(size=children.shape) * sigma * scale)
+    )
 
 
 def evolve(seed=0, generations=40, population=72, courses=(0,)):
@@ -95,13 +126,9 @@ def evolve(seed=0, generations=40, population=72, courses=(0,)):
     for g in range(generations):
         score = np.minimum.reduce([simulate(pop, course=c)[0] for c in courses])
         order = np.argsort(-score)
-        elite = pop[order[:8]]
-        champions.append(elite[0].copy())
+        champions.append(pop[order[0]].copy())
         scores.append(score[order[0]])
-        # Keep the best genomes unchanged. Vary mutation strength among offspring.
-        children = elite[rng.integers(len(elite), size=population - 8)]
-        sigma = rng.choice([0.025, 0.07, 0.17, 0.32], size=(len(children), 1))
-        pop = np.vstack((elite, children + rng.normal(size=children.shape) * sigma))
+        pop = breed(pop, order, rng)
         if g % 5 == 0:
             print(f"Generation {g + 1}: {scores[-1]:.3f} laps")
     return np.array(champions), np.array(scores)
