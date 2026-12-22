@@ -1,5 +1,9 @@
 # Neuro Circuit
 
+Projekt do nauki Pythona. Ćwiczę tu czytanie kodu symulacji i szukanie błędów w odtwarzaniu przejazdów. Na przykład sprawdzam, czy po przekroczeniu mety duch wraca na start razem z liderem.
+
+![Trening na torze C i odtworzenie nieudanego przejazdu](trening.gif)
+
 Uruchom **Demo.cmd**. Na żywo startują 72 auta z losowymi sieciami neuronowymi. Na torze C obserwuj, ile z nich zdoła pokonać trzy okrążenia. Potem przełącz na trudniejszy tor A.
 
 - **1× – 8×** zmienia tempo. Spacja zatrzymuje jazdę i trening.
